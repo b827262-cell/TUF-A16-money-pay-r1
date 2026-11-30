@@ -22,6 +22,20 @@ const { comparePackageCoverageAsOf, comparePortfolioAsOf, findImportByContent, g
 
 const HASH = "f".repeat(64);
 
+test("full inventory supersedes partial sources without removing historical imports", async () => {
+  const sqlite = openDatabase();
+  addBatch(sqlite, {filename:"old.csv",sourceKind:"fund_csv",asOfDate:"2026-09-01",positions:[{assetName:"old",marketValueTwd:100}]});
+  addBatch(sqlite, {filename:"old-ocr.csv",sourceKind:"fund_detail_ocr",asOfDate:"2026-09-01",positions:[{assetName:"old",marketValueTwd:100}]});
+  addBatch(sqlite, {filename:"full.csv",sourceKind:"full_asset_csv",asOfDate:"2026-10-01",positions:[{assetName:"one",marketValueTwd:150},{assetName:"two",marketValueTwd:200}]});
+  addBatch(sqlite, {filename:"new-full.csv",sourceKind:"full_asset_csv",asOfDate:"2026-10-02",positions:[{assetName:"three",marketValueTwd:250}]});
+  const db=asD1(sqlite);
+  assert.equal((await getPortfolioAsOf(db,"2026-09-01")).totals.marketValueTwd,200);
+  assert.equal((await getPortfolioAsOf(db,"2026-10-01")).totals.marketValueTwd,350);
+  assert.equal((await getPortfolioAsOf(db,null)).totals.marketValueTwd,250);
+  assert.equal((await getPortfolioAsOf(db,null)).positions.length,1);
+  assert.equal(sqlite.prepare("SELECT COUNT(*) AS n FROM positions").get().n,5);
+});
+
 /** Mirrors db/schema.ts closely enough for the as-of queries: only imports and positions are read. */
 function openDatabase() {
   const db = new DatabaseSync(":memory:");

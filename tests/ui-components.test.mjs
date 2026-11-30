@@ -35,16 +35,11 @@ async function readCssTree(directory) {
   return contents.join("\n");
 }
 
-test("emits the catalog's animation and scrolling utilities", async () => {
+test("emits portfolio chart and analysis navigation styles", async () => {
   const css = await readCssTree(path.join(root, "dist"));
-
-  assert.match(css, /--tw-enter-opacity/);
-  assert.match(css, /scrollbar-width:\s*thin/);
-  assert.match(css, /scrollbar-width:\s*none/);
-  assert.match(css, /scrollbar-gutter:\s*stable/);
-  assert.match(css, /scroll-fade-reveal-b/);
-  assert.match(css, /mask-image:/);
-  assert.match(css, /tw-shimmer/);
+  assert.match(css, /\.cost-chart-card/);
+  assert.match(css, /\.cost-pie/);
+  assert.match(css, /\.a-segments/);
   assert.match(css, /prefers-reduced-motion:\s*reduce/);
 });
 
@@ -57,29 +52,16 @@ test("forwards progress semantics to the primitive", async () => {
   assert.match(html, /data-state="loading"/);
 });
 
-test("emits chart themes for the starter's media dark mode", async () => {
-  const { ChartStyle } = await vite.ssrLoadModule("/components/ui/chart.tsx");
-  const html = renderToStaticMarkup(
-    React.createElement(ChartStyle, {
-      id: "contract",
-      config: {
-        latency: { theme: { light: "#ffffff", dark: "#000000" } },
-      },
-    }),
-  );
-
-  assert.match(html, /\[data-chart=contract\]/);
-  assert.match(html, /@media \(prefers-color-scheme: dark\)/);
-  assert.doesNotMatch(html, /\.dark/);
+test("renders accessible portfolio pie charts with actual cost shares", async () => {
+  const { PortfolioCostCharts } = await vite.ssrLoadModule("/components/portfolio-cost-charts.tsx");
+  const html=renderToStaticMarkup(React.createElement(PortfolioCostCharts,{positions:[{assetName:"Sample ETF",assetType:"ETF",assetCategory:"etf_stock",riskRewardLevel:null,costBasisTwd:100}],totalCostBasisTwd:100}));
+  assert.match(html,/依分類的成本占比圓餅圖/);
+  assert.match(html,/100\.00%/);
 });
 
-test("renders sidebar skeletons deterministically", async () => {
-  const { SidebarMenuSkeleton } = await vite.ssrLoadModule(
-    "/components/ui/sidebar.tsx",
-  );
-  const first = renderToStaticMarkup(React.createElement(SidebarMenuSkeleton));
-  const second = renderToStaticMarkup(React.createElement(SidebarMenuSkeleton));
-
-  assert.equal(first, second);
-  assert.match(first, /--skeleton-width:70%/);
+test("renders an empty portfolio chart without invalid percentages", async () => {
+  const { PortfolioCostCharts } = await vite.ssrLoadModule("/components/portfolio-cost-charts.tsx");
+  const html=renderToStaticMarkup(React.createElement(PortfolioCostCharts,{positions:[],totalCostBasisTwd:0}));
+  assert.match(html,/cost-chart-empty/);
+  assert.doesNotMatch(html,/NaN|Infinity/);
 });

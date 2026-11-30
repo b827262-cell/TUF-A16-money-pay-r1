@@ -86,6 +86,7 @@ export type PortfolioComparison = {
 };
 
 export const PACKAGE_COVERAGE_ANCHOR_SOURCE_KIND = "monthly_statement_video";
+export const FULL_ASSET_SOURCE_KIND = "full_asset_csv";
 
 export class PortfolioQueryError extends Error {}
 
@@ -140,7 +141,13 @@ function rankedImportsQuery(asOfDate: string | null, minimumAsOfDate: string | n
 
 function pickFirstPerKind(columns: string, asOfDate: string | null, minimumAsOfDate: string | null = null, orderBy = "") {
   const { sql, params } = rankedImportsQuery(asOfDate, minimumAsOfDate);
-  return { sql: `SELECT ${columns} FROM (${sql}) WHERE rank_no = 1${orderBy}`, params };
+  // A complete inventory is authoritative for its statistics date; older partial
+  // batches remain available for historical dates and are never deleted.
+  return { sql: `WITH ranked AS (${sql}), current_batches AS (SELECT * FROM ranked WHERE rank_no = 1)
+    SELECT ${columns} FROM current_batches
+    WHERE source_kind = '${FULL_ASSET_SOURCE_KIND}' OR NOT EXISTS (
+      SELECT 1 FROM current_batches WHERE source_kind = '${FULL_ASSET_SOURCE_KIND}'
+    )${orderBy}`, params };
 }
 
 function currentImportIdsQuery(asOfDate: string | null, minimumAsOfDate: string | null = null) {
@@ -240,7 +247,7 @@ export async function listCurrentImports(db: SqlDatabase, asOfDate: string | nul
 export async function listCurrentPositions(db: SqlDatabase, asOfDate: string | null, minimumAsOfDate: string | null = null): Promise<PositionRecord[]> {
   const query = currentPositionsQuery(asOfDate, minimumAsOfDate);
   const result = await db.prepare(query.sql).bind(...query.params).all<StoredPositionRecord>();
-  return (result.results ?? []).map(normalizeStoredPosition);
+  return (result.results ?? []).map((position) => normalizeStoredPosition(position));
 }
 
 export async function listImportHistory(db: SqlDatabase, limit = 20): Promise<ImportRecord[]> {

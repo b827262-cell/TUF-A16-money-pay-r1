@@ -1,5 +1,5 @@
 import { env } from "cloudflare:workers";
-import { findImportByContent, parseAsOfDate, PARSER_VERSION, PortfolioQueryError, todayInTaipei } from "@/lib/portfolio";
+import { findImportByContent, parseAsOfDate, PARSER_VERSION, PortfolioQueryError, todayInTaipei, FULL_ASSET_SOURCE_KIND } from "@/lib/portfolio";
 import { classifyPosition } from "@/lib/position-classification";
 
 type CanonicalRow = {
@@ -23,6 +23,16 @@ export async function POST(request: Request) {
     const asOfDate = parseAsOfDate(payload.asOfDate) ?? todayInTaipei();
     if (!filename || !fileHash || !sourceKind || !rows.length) return Response.json({ error: "匯入資料不完整" }, { status: 400 });
     if (rows.length > 1000) return Response.json({ error: "單次最多匯入 1,000 筆" }, { status: 400 });
+    if (sourceKind === FULL_ASSET_SOURCE_KIND) {
+      const keys = new Set<string>();
+      for (const row of rows) {
+        const key = `${row.raw?.["平台"] ?? ""}|${row.assetCode ?? ""}`;
+        if (!row.assetCode || !row.raw?.["平台"] || !(Number(row.units) > 0) || !Number.isFinite(row.marketValueTwd) || !Number.isFinite(row.costBasisTwd) || keys.has(key)) {
+          return Response.json({ error: "全資產庫存包含無效或同平台重複持倉" }, { status: 400 });
+        }
+        keys.add(key);
+      }
+    }
 
     const existing = await findImportByContent(env.DB, { fileHash, sourceKind, asOfDate });
     if (existing?.status === "applied") return Response.json({ error: "這份檔案已匯入，不會重複計算", importId: existing.id }, { status: 409 });
