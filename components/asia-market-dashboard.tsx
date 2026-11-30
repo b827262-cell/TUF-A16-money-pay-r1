@@ -21,7 +21,7 @@ const widgetDocument = `<!doctype html><html lang="zh-Hant"><head><meta charset=
 <meta name="referrer" content="no-referrer"><meta name="viewport" content="width=device-width,initial-scale=1">
 <style>body{margin:0;font:14px system-ui,sans-serif;background:white}.tradingview-widget-copyright{font-size:12px;text-align:center}</style></head>
 <body><div class="tradingview-widget-container"><div class="tradingview-widget-container__widget"></div>
-<div class="tradingview-widget-copyright">行情來源：TradingView</div>
+<div class="tradingview-widget-copyright"><a href="https://www.tradingview.com/markets/indices/" target="_blank" rel="noopener noreferrer">TradingView</a> 提供行情</div>
 <script async src="https://s3.tradingview.com/external-embedding/embed-widget-market-overview.js">${JSON.stringify(config)}</script>
 </div></body></html>`;
 
@@ -38,12 +38,12 @@ export function AsiaMarketDashboard() {
         </button>
       </div>
       <p className="text-sm text-muted-foreground mb-3">
-        資料由 TradingView 提供，可能為延遲或收盤報價；實際更新時間依來源為準，不保證即時。
+        資料由 <a className="underline" href="https://www.tradingview.com/markets/indices/" target="_blank" rel="noopener noreferrer">TradingView</a> 提供，可能為延遲或收盤報價；實際更新時間依來源為準，不保證即時。
         若行情未顯示，可使用下方 Yahoo 股市連結交叉查詢。此區不影響庫存估值。
       </p>
       {enabled ? (
         <iframe key={reload} title="亞洲主要指數行情及走勢"
-          sandbox="allow-scripts" referrerPolicy="no-referrer"
+          sandbox="allow-scripts allow-popups" referrerPolicy="no-referrer"
           srcDoc={widgetDocument} style={{ width: "100%", height: 480, border: 0 }} />
       ) : (
         <p className="text-sm mb-3">按「載入行情」啟用外部行情服務；不會傳送投資庫存資料。</p>
