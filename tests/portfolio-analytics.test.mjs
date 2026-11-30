@@ -3,12 +3,14 @@ import test, { after } from "node:test";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { createServer } from "vite";
+import { fileURLToPath } from "node:url";
 
+const root = fileURLToPath(new URL("..", import.meta.url));
 const vite = await createServer({
   appType: "custom",
   configFile: false,
-  root: new URL("..", import.meta.url).pathname,
-  resolve: { alias: { "@": new URL("..", import.meta.url).pathname } },
+  root,
+  resolve: { alias: { "@": root } },
   server: { middlewareMode: true },
 });
 

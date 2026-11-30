@@ -1,7 +1,31 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowDownToLine, CalendarDays, Camera, CheckCircle2, Database, FileSpreadsheet, GitCompareArrows, Landmark, LoaderCircle, RefreshCw, Save, ScanText, ShieldCheck, TrendingDown, TrendingUp, Upload } from "lucide-react";
+import Link from "next/link";
+import {
+  ArrowDownToLine,
+  ArrowRight,
+  CalendarDays,
+  Camera,
+  ChartPie,
+  CheckCircle2,
+  Coins,
+  Database,
+  FileSpreadsheet,
+  GitCompareArrows,
+  Landmark,
+  Layers,
+  LoaderCircle,
+  RefreshCw,
+  Save,
+  ScanText,
+  ShieldCheck,
+  Table2,
+  TrendingDown,
+  TrendingUp,
+  Upload,
+  Wallet,
+} from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -12,6 +36,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Toaster } from "@/components/ui/sonner";
+import { parseCsv } from "@/lib/parse-csv";
 import { PortfolioCostCharts } from "@/components/portfolio-cost-charts";
 import { getPositionCostShare } from "@/lib/portfolio-analytics";
 import { CLASSIFICATION_LABELS } from "@/lib/position-classification";
@@ -24,6 +49,7 @@ type PortfolioSide = { asOfDate:string|null; dataAsOf:string|null; totals:Totals
 type PortfolioPayload = PortfolioSide & { positions:Position[]; imports:ImportRow[]; ocrDocuments:OcrRow[]; availableDates:string[] };
 type ComparisonPayload = { from:PortfolioSide; to:PortfolioSide; metrics:{key:string;label:string;from:number;to:number;delta:number}[] };
 type CanonicalRow = Omit<Position,"id"|"sourceKind"|"lastPurchaseDate"|"purchaseDateBasis"|"assetCategory"|"investRegion"|"marketCapTier"|"investStyle"|"industryTheme"|"riskRewardLevel"> & { raw:Record<string,string> };
+
 const money = new Intl.NumberFormat("zh-TW",{style:"currency",currency:"TWD",maximumFractionDigits:0});
 const num = (v:unknown) => Number(String(v??"0").replace(/[,%+\s]/g,""))||0;
 const isIsoDate = (v:string) => /^\d{4}-\d{2}-\d{2}$/.test(v);
@@ -38,24 +64,42 @@ async function fetchPortfolioPayload():Promise<PortfolioPayload>{
   return p as PortfolioPayload;
 }
 const labelOf = (group:keyof typeof CLASSIFICATION_LABELS,value:string|null) => value ? ((CLASSIFICATION_LABELS[group] as Record<string,string>)[value] ?? value) : null;
-const classificationLabels = (p:Position) => [
-  labelOf("assetCategory",p.assetCategory),
-  p.investRegion!=="unknown"&&p.investRegion!=="not_applicable"?labelOf("investRegion",p.investRegion):null,
-  p.marketCapTier!=="unknown"&&p.marketCapTier!=="not_applicable"?labelOf("marketCapTier",p.marketCapTier):null,
-  p.investStyle!=="unknown"&&p.investStyle!=="not_applicable"?labelOf("investStyle",p.investStyle):null,
-  p.industryTheme!=="unknown"&&p.industryTheme!=="not_applicable"?labelOf("industryTheme",p.industryTheme):null,
-  p.riskRewardLevel?`風險報酬 ${p.riskRewardLevel}`:null,
-].filter((x):x is string=>Boolean(x));
 
-function parseCsv(text:string){
-  const rows:string[][]=[]; let row:string[]=[],field="",quoted=false;
-  for(let i=0;i<text.length;i++){const c=text[i]; if(c==='"'&&quoted&&text[i+1]==='"'){field+='"';i++;}else if(c==='"')quoted=!quoted;else if(c===","&&!quoted){row.push(field.trim());field="";}else if((c==="\n"||c==="\r")&&!quoted){if(c==="\r"&&text[i+1]==="\n")i++;row.push(field.trim());field="";if(row.some(Boolean))rows.push(row);row=[];}else field+=c;}
-  if(field||row.length){row.push(field.trim());rows.push(row);} return rows;
-}
+type Chip = { label:string; kind:"category"|"region"|"cap"|"style"|"theme"|"risk"|"muted"; tone?:string };
+const classificationChips = (p:Position):Chip[] => {
+  const chips:Chip[] = [];
+  const category = labelOf("assetCategory",p.assetCategory);
+  if(category)chips.push({label:category,kind:"category"});
+  const optional:Chip[] = [
+    {label:labelOf("investRegion",p.investRegion)??"",kind:"region"},
+    {label:labelOf("marketCapTier",p.marketCapTier)??"",kind:"cap"},
+    {label:labelOf("investStyle",p.investStyle)??"",kind:"style"},
+    {label:labelOf("industryTheme",p.industryTheme)??"",kind:"theme"},
+  ];
+  const hidden = ["unknown","not_applicable"];
+  if(!hidden.includes(p.investRegion??""))chips.push(optional[0]);
+  if(!hidden.includes(p.marketCapTier??""))chips.push(optional[1]);
+  if(!hidden.includes(p.investStyle??""))chips.push(optional[2]);
+  if(!hidden.includes(p.industryTheme??""))chips.push(optional[3]);
+  if(p.riskRewardLevel)chips.push({label:`風險報酬 ${p.riskRewardLevel}`,kind:"risk",tone:p.riskRewardLevel.toLowerCase()});
+  return chips.filter(chip=>chip.label);
+};
+const classificationLabels = (p:Position) => classificationChips(p).map(chip=>chip.label);
+
 
 function normalizeCsv(text:string):{sourceKind:string;rows:CanonicalRow[]}{
   const parsed=parseCsv(text.replace(/^\uFEFF/,"")); const headers=parsed.shift()??[];
   const objects=parsed.map(cells=>Object.fromEntries(headers.map((h,i)=>[h,cells[i]??""])) as Record<string,string>);
+  if(headers.includes("資產大類") && headers.includes("標的代碼") && headers.includes("參考市值(TWD)")) {
+    const seen=new Set<string>();
+    const rows=objects.filter(r=>r["標的代碼"]&&r["標的名稱"]&&num(r["持有單位數/股數"])>0).map(r=>{
+      const key=`${r["平台"]}|${r["標的代碼"]}`;
+      if(seen.has(key)) throw new Error(`同平台標的重複：${r["標的代碼"]}`);
+      seen.add(key);
+      return {assetCode:r["標的代碼"],assetName:r["標的名稱"],assetType:r["資產大類"],currency:r["計價幣別"]||"TWD",units:num(r["持有單位數/股數"]),avgCost:num(r["平均成本淨值/均價"]),marketPrice:num(r["最新淨值/市價"]),costBasisTwd:num(r["投資成本(TWD)"]),marketValueTwd:num(r["參考市值(TWD)"]),pnlTwd:num(r["不含息損益(TWD)"]),returnPct:num(r["不含息報酬率(%)"]),dividendTwd:num(r["累計配息(TWD)"]),valuationDate:r["淨值/報價日期"]||null,raw:r};
+    });
+    return {sourceKind:"full_asset_csv",rows};
+  }
   if(headers.includes("基金代碼")) return {sourceKind:"fund_csv",rows:objects.filter(r=>r["基金代碼"]&&r["基金名稱"]).map(r=>({assetCode:r["基金代碼"],assetName:r["基金名稱"],assetType:"基金",currency:r["計價幣別"]||"TWD",units:num(r["總單位數"]),avgCost:num(r["平均申購淨值"]),marketPrice:num(r["最新淨值"]),costBasisTwd:num(r["總投資成本"]),marketValueTwd:num(r["約當市值"]),pnlTwd:num(r["損益"]),returnPct:num(r["含息參考報酬率"]||r["不含息參考報酬率"]),dividendTwd:num(r["已配息金額"]),valuationDate:r["最新淨值日期"]||null,raw:r}))};
   if(headers.includes("股票名稱")) return {sourceKind:"stock_csv",rows:objects.filter(r=>r["股票名稱"]&&!r["股票名稱"].startsWith("總")).map(r=>({assetCode:null,assetName:r["股票名稱"],assetType:"證券",currency:r["幣別"]||"TWD",units:num(r["股數"]),avgCost:num(r["成交均價"]),marketPrice:num(r["市價"]),costBasisTwd:num(r["付出成本"]),marketValueTwd:num(r["現值"]),pnlTwd:num(r["預估損益"]||r["總損益"]),returnPct:num(r["報酬率"]),dividendTwd:0,valuationDate:null,raw:r}))};
   throw new Error("無法辨識欄位；請使用基金庫存或證券未實現彙總 CSV");
@@ -83,22 +127,540 @@ export default function Home(){
   async function saveOcr(){if(!ocrFile||!ocrText.trim())return;setOcrBusy(true);try{const form=new FormData();form.set("file",ocrFile);form.set("rawText",ocrText);form.set("confidence",String(ocrConfidence));form.set("docType","investment_screenshot");form.set("extractedJson",JSON.stringify(extractOcr(ocrText)));const r=await fetch("/api/ocr",{method:"POST",body:form});const p=await r.json();if(!r.ok)throw new Error(p.error??"儲存失敗");toast.success("OCR 文字與原圖已寫入資料庫");setOcrFile(null);setOcrText("");setOcrProgress(0);await load();}catch(e){toast.error(e instanceof Error?e.message:"儲存失敗");}finally{setOcrBusy(false);}}
   async function saveSnapshot(){setSnapshotBusy(true);try{const r=await fetch("/api/snapshots",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({snapshotDate})});const p=await r.json();if(!r.ok)throw new Error(p.error??"建立統計快照失敗");toast.success(`${snapshotDate} 統計快照已保存`);await load();}catch(e){toast.error(e instanceof Error?e.message:"建立統計快照失敗");}finally{setSnapshotBusy(false);}}
   function exportCsv(){const h=["代碼","名稱","類型","幣別","單位數","成本","投資比重","市值","損益","報酬率","配息","最新購入日","購入日依據","資產分類","投資地區","市值層級","投資風格","產業主題","風險報酬等級"],rows=data.positions.map(p=>[p.assetCode??"",p.assetName,p.assetType,p.currency,p.units,p.costBasisTwd,`${getPositionCostShare(p.costBasisTwd,totals.cost).toFixed(2)}%`,p.marketValueTwd,p.pnlTwd,p.returnPct,p.dividendTwd,p.lastPurchaseDate??"",p.purchaseDateBasis,p.assetCategory??"",p.investRegion??"",p.marketCapTier??"",p.investStyle??"",p.industryTheme??"",p.riskRewardLevel??""]);const csv="\uFEFF"+[h,...rows].map(r=>r.map(v=>`"${String(v).replaceAll('"','""')}"`).join(",")).join("\n");const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([csv],{type:"text/csv"}));a.download=`連薪總署-${new Date().toISOString().slice(0,10)}.csv`;a.click();URL.revokeObjectURL(a.href);}
-  return <main className="app-shell"><Toaster richColors position="top-center" />
-    <header className="topbar"><div className="brand"><span className="brand-mark">薪</span><div><strong>連薪總署</strong><small>INVESTMENT LEDGER</small></div></div><div className="status"><ShieldCheck size={16}/>私人資料庫已連線</div></header>
-    <section className="masthead"><div><p className="eyebrow">資產總覽 · {new Date().toLocaleDateString("zh-TW")}</p><h1>把散落的投資紀錄，<br/><em>整理成可追蹤的帳。</em></h1></div><div className="quick-actions"><Button onClick={()=>csvInput.current?.click()} disabled={importing}><FileSpreadsheet/>{importing?"匯入中…":`載入 CSV（${isIsoDate(importDate)?importDate:"未選日期"}）`}</Button><Button variant="outline" onClick={()=>imageInput.current?.click()}><Camera/>圖片 OCR</Button><input ref={csvInput} hidden type="file" accept=".csv,text/csv" onChange={e=>e.target.files?.[0]&&importCsv(e.target.files[0])}/><input ref={imageInput} hidden type="file" accept="image/*" onChange={e=>e.target.files?.[0]&&runOcr(e.target.files[0])}/></div></section>
-    <section className="kpi-grid"><article className="kpi primary"><span>參考市值</span><strong>{money.format(totals.value)}</strong><small>{data.positions.length} 筆持倉</small></article><article className="kpi"><span>總投資成本</span><strong>{money.format(totals.cost)}</strong><small>跨基金與證券</small></article><article className={`kpi ${totals.pnl>=0?"gain":"loss"}`}><span>未實現損益</span><strong>{money.format(totals.pnl)}</strong><small>{totals.pnl>=0?<TrendingUp size={14}/>:<TrendingDown size={14}/>} {totalReturn.toFixed(2)}% 含配息估算</small></article><article className="kpi"><span>累計配息</span><strong>{money.format(totals.dividend)}</strong><small>依匯入資料累計</small></article></section>
-    <Tabs defaultValue="overview" className="workspace"><TabsList className="tab-list"><TabsTrigger value="overview">分析總覽</TabsTrigger><TabsTrigger value="compare">日期對比</TabsTrigger><TabsTrigger value="positions">持倉明細</TabsTrigger><TabsTrigger value="import">匯入紀錄</TabsTrigger><TabsTrigger value="ocr">OCR 校對</TabsTrigger></TabsList>
-      <TabsContent value="overview" className="panel-grid"><section className="paper-card allocation-card"><div className="section-title"><div><span>ALLOCATION</span><h2>資產配置</h2></div><Landmark/></div>{loading?<div className="empty"><LoaderCircle className="spin"/>讀取中</div>:allocation.length?allocation.map(([name,value],i)=><div className="allocation" key={name}><div><b>{name}</b><span>{money.format(value)}</span></div><div className="bar"><i style={{width:`${totals.value?value/totals.value*100:0}%`,background:i?"#e86d4b":"#173b5f"}}/></div><small>{totals.value?(value/totals.value*100).toFixed(1):0}%</small></div>):<EmptyState/>}</section><section className="paper-card insight-card"><div className="section-title"><div><span>CHECKPOINT</span><h2>資料品質</h2></div><Database/></div><div className="quality-row"><span>CSV 匯入批次</span><b>{data.imports.length}</b></div><div className="quality-row"><span>OCR 已校對圖片</span><b>{data.ocrDocuments.length}</b></div><div className="quality-row"><span>最新估值日期</span><b>{data.positions.find(p=>p.valuationDate)?.valuationDate??"尚無資料"}</b></div><div className="notice"><CheckCircle2/>同一份 CSV 以檔案雜湊防止重複計算；OCR 必須人工校對後才入庫。</div></section></TabsContent>
-      <TabsContent value="compare" className="compare-stack"><section className="paper-card snapshot-card"><div className="section-title"><div><span>STATISTICS DATE</span><h2>儲存統計快照</h2></div><CalendarDays/></div><p>在完成一次資料匯入後，保存當日全組合數字；同一天只能保存一次，避免比較基準被覆寫。</p><div className="snapshot-action"><Input type="date" value={snapshotDate} onChange={e=>setSnapshotDate(e.target.value)} aria-label="統計資料日期"/><Button onClick={saveSnapshot} disabled={snapshotBusy||!data.positions.length}>{snapshotBusy?<LoaderCircle className="spin"/>:<Save/>}保存此日統計</Button></div></section><section className="paper-card comparison-card"><div className="section-title"><div><span>DELTA VIEW</span><h2>差異金額對比</h2></div><GitCompareArrows/></div>{availableDates.length?<><div className="compare-selects"><label>基準日<Select value={effectiveCompareFrom} onValueChange={setCompareFrom}><SelectTrigger><SelectValue placeholder="選擇日期"/></SelectTrigger><SelectContent>{availableDates.map(date=><SelectItem value={date} key={`from-${date}`}>{date}</SelectItem>)}</SelectContent></Select></label><label>對比日<Select value={effectiveCompareTo} onValueChange={setCompareTo}><SelectTrigger><SelectValue placeholder="選擇日期"/></SelectTrigger><SelectContent>{availableDates.map(date=><SelectItem value={date} key={`to-${date}`}>{date}</SelectItem>)}</SelectContent></Select></label></div>{compareBusy?<div className="empty"><LoaderCircle className="spin"/><b>比較中</b><span>正在還原兩個統計日期當日的持倉組合。</span></div>:comparison?<><div className="delta-row" key="position-count"><span>持倉筆數</span><div><b>{comparison.from.totals.positionCount}</b><i>→</i><b>{comparison.to.totals.positionCount}</b></div><strong className={comparison.to.totals.positionCount-comparison.from.totals.positionCount>=0?"positive":"negative"}>{comparison.to.totals.positionCount-comparison.from.totals.positionCount>=0?"+":""}{comparison.to.totals.positionCount-comparison.from.totals.positionCount}</strong></div>{comparison.metrics.map(metric=><div className="delta-row" key={metric.key}><span>{metric.label}</span><div><b>{money.format(metric.from)}</b><i>→</i><b>{money.format(metric.to)}</b></div><strong className={metric.delta>=0?"positive":"negative"}>{metric.delta>=0?"+":""}{money.format(metric.delta)}</strong></div>)}<div className="compare-note">PRODUCTION TOTALS：基準日 {comparison.from.asOfDate??"未選日期"}（資料日至 {comparison.from.dataAsOf??"－"}）：{importSources(comparison.from)}。對比日 {comparison.to.asOfDate??"未選日期"}（資料日至 {comparison.to.dataAsOf??"－"}）：{importSources(comparison.to)}。</div></>:<div className="empty"><GitCompareArrows/><b>請選擇兩個統計日期</b><span>日期需已有套用的 CSV 匯入批次。</span></div>}</>:<div className="empty"><CalendarDays/><b>尚無統計日期</b><span>先在「匯入紀錄」選好統計日期並載入 CSV；有兩個以上日期後即可比較。</span></div>}</section></TabsContent>
-      <TabsContent value="positions" className="compare-stack">
-        <section className="paper-card"><div className="section-title"><div><span>LATEST PURCHASE</span><h2>最新購入項目分類</h2></div><CalendarDays/></div>
-          {latestPurchaseDate?<><p className="muted">只採用來源明確提供的購入／申購／交易日期；最新日期為 <b>{latestPurchaseDate}</b>。</p><div className="history-list">{latestPurchasePositions.map(p=><div key={`latest-${p.id}`}><CheckCircle2/><span><b>{p.assetName}</b><small>{classificationLabels(p).join(" · ")||"尚無分類"}</small></span></div>)}</div></>:<div className="notice"><ShieldCheck/>目前匯入來源沒有可驗證的購入日期，因此不以統計日或估值日代替「購入日」。分類仍會顯示在下方持倉明細。</div>}
-        </section>
-        <PortfolioCostCharts positions={data.positions} totalCostBasisTwd={totals.cost}/>
-        <section className="paper-card table-card"><div className="section-title table-title"><div><span>LEDGER</span><h2>持倉明細</h2></div><Button variant="outline" size="sm" onClick={exportCsv} disabled={!data.positions.length}><ArrowDownToLine/>匯出</Button></div><div className="table-scroll"><Table><TableHeader><TableRow><TableHead>標的</TableHead><TableHead>分類</TableHead><TableHead>類型</TableHead><TableHead className="num">成本</TableHead><TableHead className="num">投資比重</TableHead><TableHead className="num">市值</TableHead><TableHead className="num">損益</TableHead><TableHead className="num">報酬率</TableHead></TableRow></TableHeader><TableBody>{data.positions.map(p=><TableRow key={p.id}><TableCell><b>{p.assetName}</b><small>{p.assetCode||p.sourceKind}{p.lastPurchaseDate?` · 購入 ${p.lastPurchaseDate}`:" · 購入日未知"}</small></TableCell><TableCell><div className="classification-chips">{classificationLabels(p).map(label=><Badge variant="outline" key={`${p.id}-${label}`}>{label}</Badge>)}{!classificationLabels(p).length&&<Badge variant="outline">待分類</Badge>}</div></TableCell><TableCell><Badge variant="outline">{p.assetType}</Badge></TableCell><TableCell className="num">{money.format(p.costBasisTwd)}</TableCell><TableCell className="num cost-share">{getPositionCostShare(p.costBasisTwd,totals.cost).toFixed(2)}%</TableCell><TableCell className="num">{money.format(p.marketValueTwd)}</TableCell><TableCell className={`num ${p.pnlTwd>=0?"positive":"negative"}`}>{money.format(p.pnlTwd)}</TableCell><TableCell className={`num ${p.returnPct>=0?"positive":"negative"}`}>{p.returnPct.toFixed(2)}%</TableCell></TableRow>)}</TableBody></Table></div>{!data.positions.length&&<EmptyState/>}</section>
-      </TabsContent>
-      <TabsContent value="import" className="panel-grid"><section className="paper-card drop-card" onClick={()=>csvInput.current?.click()}><Upload/><h2>載入投資 CSV</h2><p>支援「證券未實現彙總」與「帳戶總覽／一般申購」兩種欄位格式，自動轉為統一明細。</p><div className="import-date" onClick={e=>e.stopPropagation()}><label htmlFor="import-as-of-date">統計資料日期 · 本次 CSV 的數字歸到這一天</label><Input id="import-as-of-date" type="date" value={importDate} max={taipeiToday()} onChange={e=>setImportDate(e.target.value)} aria-label="匯入統計資料日期"/></div><Button disabled={importing}>{importing?<LoaderCircle className="spin"/>:<FileSpreadsheet/>}選擇 CSV{isIsoDate(importDate)?`（${importDate}）`:""}</Button></section><section className="paper-card"><div className="section-title"><div><span>HISTORY</span><h2>最近匯入</h2></div><RefreshCw size={20}/></div><div className="history-list">{data.imports.map(item=><div key={item.id}><FileSpreadsheet/><span><b>{item.filename}</b><small>{item.rowCount} 筆 · 統計日期 {item.asOfDate??"－"}{item.status==="pending"?" · 未套用":""} · {new Date(item.createdAt).toLocaleString("zh-TW")}</small></span></div>)}{!data.imports.length&&<p className="muted">尚無匯入紀錄</p>}</div></section></TabsContent>
-      <TabsContent value="ocr" className="ocr-grid"><section className="paper-card drop-card ocr-drop" onClick={()=>!ocrBusy&&imageInput.current?.click()}><ScanText/><h2>{ocrFile?.name??"選擇投資截圖"}</h2><p>在瀏覽器內辨識繁體中文與英文，原圖和校對後文字才會送入保存。</p>{ocrBusy&&<Progress value={ocrProgress} className="progress"/>}<Button variant="outline" disabled={ocrBusy}>{ocrBusy?`${ocrProgress}%`:"選擇圖片"}</Button></section><section className="paper-card editor-card"><div className="section-title"><div><span>HUMAN REVIEW</span><h2>文字校對</h2></div>{ocrConfidence>0&&<Badge variant="outline">信心度 {ocrConfidence}%</Badge>}</div><Textarea value={ocrText} onChange={e=>setOcrText(e.target.value)} placeholder="辨識結果會顯示在這裡。請核對代碼、金額、報酬率與日期。"/><div className="editor-footer"><small>儲存時會一併記錄解析欄位與原始圖片。</small><Button onClick={saveOcr} disabled={!ocrText.trim()||ocrBusy}>{ocrBusy?<LoaderCircle className="spin"/>:<Database/>}校對完成並入庫</Button></div></section></TabsContent>
-    </Tabs><footer><span>連薪總署</span><p>本工具僅整理使用者提供的紀錄，不構成投資建議；金額仍以金融機構正式對帳單為準。</p></footer></main>;
+
+  const pnlPositive = totals.pnl >= 0;
+  const totalReturnPositive = totalReturn >= 0;
+
+  return (
+    <main className="app-shell">
+      <Toaster richColors position="top-center" />
+
+      <header className="topbar">
+        <div className="brand">
+          <span className="brand-mark" aria-hidden="true">薪</span>
+          <div>
+            <strong className="brand-name">連薪總署</strong>
+            <small className="brand-sub">INVESTMENT LEDGER</small>
+          </div>
+        </div>
+        <a href="/analysis" className="analysis-entry"><ChartPie size={18} aria-hidden="true" />基金・股票與 ETF 分析</a>
+        <div className="status">
+          <span className="status-dot" aria-hidden="true" />
+          <ShieldCheck size={15} aria-hidden="true" />
+          <span>私人資料庫已連線</span>
+          <span className="status-meta">
+            <span>持倉<b>{data.positions.length}</b></span>
+            <span>統計日<b>{data.asOfDate ?? "－"}</b></span>
+          </span>
+        </div>
+      </header>
+
+      <nav aria-label="市場與投資研究" className="mx-auto flex max-w-7xl flex-wrap items-center gap-x-6 gap-y-2 px-5 pt-4 text-sm font-semibold">
+        <Link href="/market" className="underline underline-offset-4">市場資訊</Link>
+        <Link href="/research" className="underline underline-offset-4">投資研究</Link>
+        <Link href="/exposure" className="underline underline-offset-4">投組曝險</Link>
+        <Link href="/risk" className="underline underline-offset-4">風險與情境</Link>
+      </nav>
+
+      <section className="masthead">
+        <div className="masthead-copy">
+          <p className="eyebrow">資產總覽 · {new Date().toLocaleDateString("zh-TW")}</p>
+          <h1>
+            把散落的投資紀錄，
+            <br />
+            <em>整理成可追蹤的帳。</em>
+          </h1>
+        </div>
+        <div className="masthead-actions">
+          <div className="quick-date">
+            <label htmlFor="quick-as-of-date">統計日期 · 本次匯入歸帳日</label>
+            <input
+              id="quick-as-of-date"
+              type="date"
+              value={importDate}
+              max={taipeiToday()}
+              onChange={(event) => setImportDate(event.target.value)}
+              aria-label="快速選擇統計日期"
+            />
+          </div>
+          <div className="quick-actions">
+            <Button className="btn-primary" onClick={() => csvInput.current?.click()} disabled={importing}>
+              <FileSpreadsheet />
+              {importing ? "匯入中…" : `載入 CSV（${isIsoDate(importDate) ? importDate : "未選日期"}）`}
+            </Button>
+            <Button className="btn-ghost" variant="outline" onClick={() => imageInput.current?.click()}>
+              <Camera />
+              圖片 OCR
+            </Button>
+          </div>
+          <input ref={csvInput} hidden type="file" accept=".csv,text/csv" onChange={(event) => event.target.files?.[0] && importCsv(event.target.files[0])} />
+          <input ref={imageInput} hidden type="file" accept="image/*" onChange={(event) => event.target.files?.[0] && runOcr(event.target.files[0])} />
+        </div>
+      </section>
+
+      <section className="kpi-grid">
+        <article className="kpi kpi-gold">
+          <div className="kpi-head">
+            <span className="kpi-label">參考市值</span>
+            <span className="kpi-icon" aria-hidden="true"><Wallet /></span>
+          </div>
+          <strong className="kpi-value">{money.format(totals.value)}</strong>
+          <div className="kpi-foot">
+            <span className="pill pill-neutral">{data.positions.length} 筆持倉</span>
+          </div>
+        </article>
+
+        <article className="kpi kpi-navy">
+          <div className="kpi-head">
+            <span className="kpi-label">總投資成本</span>
+            <span className="kpi-icon" aria-hidden="true"><Layers /></span>
+          </div>
+          <strong className="kpi-value">{money.format(totals.cost)}</strong>
+          <div className="kpi-foot">
+            <span className="pill pill-neutral">跨基金與證券</span>
+          </div>
+        </article>
+
+        <article className={`kpi ${pnlPositive ? "gain" : "loss"}`}>
+          <div className="kpi-head">
+            <span className="kpi-label">未實現損益</span>
+            <span className="kpi-icon" aria-hidden="true">
+              {pnlPositive ? <TrendingUp /> : <TrendingDown />}
+            </span>
+          </div>
+          <strong className="kpi-value">{money.format(totals.pnl)}</strong>
+          <div className="kpi-foot">
+            <span className={`pill ${totalReturnPositive ? "pill-gain" : "pill-loss"}`}>
+              {totalReturnPositive ? <TrendingUp size={12} aria-hidden="true" /> : <TrendingDown size={12} aria-hidden="true" />}
+              {totalReturn.toFixed(2)}%
+            </span>
+            <span>含配息估算</span>
+          </div>
+        </article>
+
+        <article className="kpi kpi-teal">
+          <div className="kpi-head">
+            <span className="kpi-label">累計配息</span>
+            <span className="kpi-icon" aria-hidden="true"><Coins /></span>
+          </div>
+          <strong className="kpi-value">{money.format(totals.dividend)}</strong>
+          <div className="kpi-foot">
+            <span className="pill pill-neutral">依匯入資料累計</span>
+          </div>
+        </article>
+      </section>
+
+      <Tabs defaultValue="overview" className="workspace">
+        <TabsList className="tab-list">
+          <TabsTrigger value="overview">
+            <ChartPie aria-hidden="true" />
+            分析總覽
+          </TabsTrigger>
+          <TabsTrigger value="compare">
+            <GitCompareArrows aria-hidden="true" />
+            日期對比
+          </TabsTrigger>
+          <TabsTrigger value="positions">
+            <Table2 aria-hidden="true" />
+            持倉明細
+            <span className="tab-count">{data.positions.length}</span>
+          </TabsTrigger>
+          <TabsTrigger value="import">
+            <FileSpreadsheet aria-hidden="true" />
+            匯入紀錄
+            <span className="tab-count">{data.imports.length}</span>
+          </TabsTrigger>
+          <TabsTrigger value="ocr">
+            <ScanText aria-hidden="true" />
+            OCR 校對
+          </TabsTrigger>
+        </TabsList>
+
+        <TabsContent value="overview" className="panel-grid tab-panel">
+          <section className="paper-card allocation-card">
+            <div className="section-title">
+              <div>
+                <span className="kicker">ALLOCATION</span>
+                <h2>資產配置</h2>
+              </div>
+              <span className="section-icon" aria-hidden="true"><Landmark /></span>
+            </div>
+            {loading ? (
+              <div className="empty">
+                <LoaderCircle className="spin" aria-hidden="true" />
+                讀取中
+              </div>
+            ) : allocation.length ? (
+              allocation.map(([name, value], index) => (
+                <div className="allocation" key={name}>
+                  <div>
+                    <b>{name}</b>
+                    <span>{money.format(value)}</span>
+                  </div>
+                  <div className={`bar${index ? " coral" : ""}`}>
+                    <i style={{ width: `${totals.value ? (value / totals.value) * 100 : 0}%` }} />
+                  </div>
+                  <small>{totals.value ? ((value / totals.value) * 100).toFixed(1) : 0}%</small>
+                </div>
+              ))
+            ) : (
+              <EmptyState />
+            )}
+          </section>
+
+          <section className="paper-card insight-card">
+            <div className="section-title">
+              <div>
+                <span className="kicker">CHECKPOINT</span>
+                <h2>資料品質</h2>
+              </div>
+              <span className="section-icon" aria-hidden="true"><Database /></span>
+            </div>
+            <div className="quality-row">
+              <span>CSV 匯入批次</span>
+              <b>{data.imports.length}</b>
+            </div>
+            <div className="quality-row">
+              <span>OCR 已校對圖片</span>
+              <b>{data.ocrDocuments.length}</b>
+            </div>
+            <div className="quality-row">
+              <span>最新估值日期</span>
+              <b>{data.positions.find((p) => p.valuationDate)?.valuationDate ?? "尚無資料"}</b>
+            </div>
+            <div className="notice">
+              <CheckCircle2 aria-hidden="true" />
+              全資產 CSV 以最新統計日期的完整庫存取代有效持倉；舊批次保留供歷史查詢。同一份 CSV 以檔案雜湊防止重複計算。
+            </div>
+          </section>
+        </TabsContent>
+
+        <TabsContent value="compare" className="compare-stack tab-panel">
+          <section className="paper-card snapshot-card">
+            <div className="section-title">
+              <div>
+                <span className="kicker">STATISTICS DATE</span>
+                <h2>儲存統計快照</h2>
+              </div>
+              <span className="section-icon" aria-hidden="true"><CalendarDays /></span>
+            </div>
+            <p>在完成一次資料匯入後，保存當日全組合數字；同一天只能保存一次，避免比較基準被覆寫。</p>
+            <div className="snapshot-action">
+              <Input type="date" value={snapshotDate} onChange={(event) => setSnapshotDate(event.target.value)} aria-label="統計資料日期" />
+              <Button onClick={saveSnapshot} disabled={snapshotBusy || !data.positions.length}>
+                {snapshotBusy ? <LoaderCircle className="spin" aria-hidden="true" /> : <Save aria-hidden="true" />}
+                保存此日統計
+              </Button>
+            </div>
+          </section>
+
+          <section className="paper-card comparison-card">
+            <div className="section-title">
+              <div>
+                <span className="kicker">DELTA VIEW</span>
+                <h2>差異金額對比</h2>
+              </div>
+              <span className="section-icon" aria-hidden="true"><GitCompareArrows /></span>
+            </div>
+
+            {availableDates.length ? (
+              <>
+                <div className="vs-grid">
+                  <label className="vs-card">
+                    <span>基準日</span>
+                    <Select value={effectiveCompareFrom} onValueChange={setCompareFrom}>
+                      <SelectTrigger aria-label="基準日">
+                        <SelectValue placeholder="選擇日期" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {availableDates.map((date) => (
+                          <SelectItem value={date} key={`from-${date}`}>{date}</SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </label>
+                  <div className="vs-arrow" aria-hidden="true"><ArrowRight /></div>
+                  <label className="vs-card">
+                    <span>對比日</span>
+                    <Select value={effectiveCompareTo} onValueChange={setCompareTo}>
+                      <SelectTrigger aria-label="對比日">
+                        <SelectValue placeholder="選擇日期" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {availableDates.map((date) => (
+                          <SelectItem value={date} key={`to-${date}`}>{date}</SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </label>
+                </div>
+
+                {compareBusy ? (
+                  <div className="empty">
+                    <LoaderCircle className="spin" aria-hidden="true" />
+                    <b>比較中</b>
+                    <span>正在還原兩個統計日期當日的持倉組合。</span>
+                  </div>
+                ) : comparison ? (
+                  <>
+                    <div className="delta-list">
+                      <div className="delta-row" key="position-count">
+                        <span>持倉筆數</span>
+                        <div>
+                          <b>{comparison.from.totals.positionCount}</b>
+                          <i>→</i>
+                          <b>{comparison.to.totals.positionCount}</b>
+                        </div>
+                        <strong className={`delta-amount ${comparison.to.totals.positionCount - comparison.from.totals.positionCount >= 0 ? "positive" : "negative"}`}>
+                          {comparison.to.totals.positionCount - comparison.from.totals.positionCount >= 0 ? "+" : ""}
+                          {comparison.to.totals.positionCount - comparison.from.totals.positionCount}
+                        </strong>
+                      </div>
+                      {comparison.metrics.map((metric) => (
+                        <div className="delta-row" key={metric.key}>
+                          <span>{metric.label}</span>
+                          <div>
+                            <b>{money.format(metric.from)}</b>
+                            <i>→</i>
+                            <b>{money.format(metric.to)}</b>
+                          </div>
+                          <strong className={`delta-amount ${metric.delta >= 0 ? "positive" : "negative"}`}>
+                            {metric.delta >= 0 ? "+" : ""}
+                            {money.format(metric.delta)}
+                          </strong>
+                        </div>
+                      ))}
+                    </div>
+                    <div className="compare-note">
+                      PRODUCTION TOTALS：基準日 {comparison.from.asOfDate ?? "未選日期"}（資料日至 {comparison.from.dataAsOf ?? "－"}）：{importSources(comparison.from)}。對比日 {comparison.to.asOfDate ?? "未選日期"}（資料日至 {comparison.to.dataAsOf ?? "－"}）：{importSources(comparison.to)}。
+                    </div>
+                  </>
+                ) : (
+                  <div className="empty">
+                    <GitCompareArrows aria-hidden="true" />
+                    <b>請選擇兩個統計日期</b>
+                    <span>日期需已有套用的 CSV 匯入批次。</span>
+                  </div>
+                )}
+              </>
+            ) : (
+              <div className="empty">
+                <CalendarDays aria-hidden="true" />
+                <b>尚無統計日期</b>
+                <span>先在「匯入紀錄」選好統計日期並載入 CSV；有兩個以上日期後即可比較。</span>
+              </div>
+            )}
+          </section>
+        </TabsContent>
+
+        <TabsContent value="positions" className="compare-stack tab-panel">
+          <section className="paper-card latest-card">
+            <div className="section-title">
+              <div>
+                <span className="kicker">LATEST PURCHASE</span>
+                <h2>最新購入項目分類</h2>
+              </div>
+              <span className="section-icon" aria-hidden="true"><CalendarDays /></span>
+            </div>
+            {latestPurchaseDate ? (
+              <>
+                <p className="muted">
+                  只採用來源明確提供的購入／申購／交易日期；最新日期為 <b>{latestPurchaseDate}</b>。
+                </p>
+                <div className="history-list latest-list">
+                  {latestPurchasePositions.map((p) => (
+                    <div key={`latest-${p.id}`}>
+                      <CheckCircle2 aria-hidden="true" />
+                      <span>
+                        <b>{p.assetName}</b>
+                        <small>{classificationLabels(p).join(" · ") || "尚無分類"}</small>
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </>
+            ) : (
+              <div className="notice">
+                <ShieldCheck aria-hidden="true" />
+                目前匯入來源沒有可驗證的購入日期，因此不以統計日或估值日代替「購入日」。分類仍會顯示在下方持倉明細。
+              </div>
+            )}
+          </section>
+
+          <PortfolioCostCharts positions={data.positions} totalCostBasisTwd={totals.cost} />
+
+          <section className="paper-card table-card">
+            <div className="section-title table-title">
+              <div>
+                <span className="kicker">LEDGER</span>
+                <h2>持倉明細</h2>
+              </div>
+              <Button variant="outline" size="sm" onClick={exportCsv} disabled={!data.positions.length}>
+                <ArrowDownToLine aria-hidden="true" />
+                匯出
+              </Button>
+            </div>
+            <div className="table-scroll">
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>標的</TableHead>
+                    <TableHead>分類</TableHead>
+                    <TableHead>類型</TableHead>
+                    <TableHead className="num">成本</TableHead>
+                    <TableHead className="num">投資比重</TableHead>
+                    <TableHead className="num">市值</TableHead>
+                    <TableHead className="num">損益</TableHead>
+                    <TableHead className="num">報酬率</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {data.positions.map((p) => {
+                    const chips = classificationChips(p);
+                    const share = getPositionCostShare(p.costBasisTwd, totals.cost);
+                    return (
+                      <TableRow key={p.id}>
+                        <TableCell>
+                          <b className="asset-name">{p.assetName}</b>
+                          <small className="asset-meta">
+                            {p.assetCode || p.sourceKind}
+                            {p.lastPurchaseDate ? ` · 購入 ${p.lastPurchaseDate}` : " · 購入日未知"}
+                          </small>
+                        </TableCell>
+                        <TableCell>
+                          <div className="classification-chips">
+                            {chips.map((chip) => (
+                              <Badge variant="outline" className={`chip chip-${chip.kind}${chip.tone ? ` chip-${chip.tone}` : ""}`} key={`${p.id}-${chip.label}`}>
+                                {chip.label}
+                              </Badge>
+                            ))}
+                            {!chips.length && <Badge variant="outline" className="chip chip-muted">待分類</Badge>}
+                          </div>
+                        </TableCell>
+                        <TableCell>
+                          <Badge variant="outline" className="chip chip-muted">{p.assetType}</Badge>
+                        </TableCell>
+                        <TableCell className="num">{money.format(p.costBasisTwd)}</TableCell>
+                        <TableCell className="num cost-share">
+                          <div className="share-cell">
+                            <span>{share.toFixed(2)}%</span>
+                            <span className="share-bar" aria-hidden="true">
+                              <i style={{ width: `${Math.min(100, Math.max(0, share))}%` }} />
+                            </span>
+                          </div>
+                        </TableCell>
+                        <TableCell className="num">{money.format(p.marketValueTwd)}</TableCell>
+                        <TableCell className={`num ${p.pnlTwd >= 0 ? "positive" : "negative"}`}>{money.format(p.pnlTwd)}</TableCell>
+                        <TableCell className={`num ${p.returnPct >= 0 ? "positive" : "negative"}`}>{p.returnPct.toFixed(2)}%</TableCell>
+                      </TableRow>
+                    );
+                  })}
+                </TableBody>
+              </Table>
+            </div>
+            {!data.positions.length && <EmptyState />}
+          </section>
+        </TabsContent>
+
+        <TabsContent value="import" className="panel-grid tab-panel">
+          <section className="paper-card drop-card" onClick={() => csvInput.current?.click()}>
+            <span className="drop-icon" aria-hidden="true"><Upload /></span>
+            <h2>載入投資 CSV</h2>
+            <p>支援「證券未實現彙總」與「帳戶總覽／一般申購」兩種欄位格式，自動轉為統一明細。</p>
+            <div className="import-date" onClick={(event) => event.stopPropagation()}>
+              <label htmlFor="import-as-of-date">統計資料日期 · 本次 CSV 的數字歸到這一天</label>
+              <Input
+                id="import-as-of-date"
+                type="date"
+                value={importDate}
+                max={taipeiToday()}
+                onChange={(event) => setImportDate(event.target.value)}
+                aria-label="匯入統計資料日期"
+              />
+            </div>
+            <Button disabled={importing}>
+              {importing ? <LoaderCircle className="spin" aria-hidden="true" /> : <FileSpreadsheet aria-hidden="true" />}
+              選擇 CSV{isIsoDate(importDate) ? `（${importDate}）` : ""}
+            </Button>
+          </section>
+
+          <section className="paper-card">
+            <div className="section-title">
+              <div>
+                <span className="kicker">HISTORY</span>
+                <h2>最近匯入</h2>
+              </div>
+              <span className="section-icon" aria-hidden="true"><RefreshCw size={18} /></span>
+            </div>
+            <div className="history-list">
+              {data.imports.map((item) => (
+                <div key={item.id}>
+                  <FileSpreadsheet aria-hidden="true" />
+                  <span>
+                    <b>{item.filename}</b>
+                    <small>
+                      {item.rowCount} 筆 · 統計日期 {item.asOfDate ?? "－"}
+                      {item.status === "pending" ? " · 未套用" : ""} · {new Date(item.createdAt).toLocaleString("zh-TW")}
+                    </small>
+                  </span>
+                </div>
+              ))}
+              {!data.imports.length && <p className="muted">尚無匯入紀錄</p>}
+            </div>
+          </section>
+        </TabsContent>
+
+        <TabsContent value="ocr" className="ocr-grid tab-panel">
+          <section className="paper-card drop-card ocr-drop" onClick={() => !ocrBusy && imageInput.current?.click()}>
+            <span className="drop-icon" aria-hidden="true"><ScanText /></span>
+            <h2>{ocrFile?.name ?? "選擇投資截圖"}</h2>
+            <p>在瀏覽器內辨識繁體中文與英文，原圖和校對後文字才會送入保存。</p>
+            {ocrBusy && <Progress value={ocrProgress} className="progress" />}
+            <Button variant="outline" disabled={ocrBusy}>
+              {ocrBusy ? `${ocrProgress}%` : "選擇圖片"}
+            </Button>
+          </section>
+
+          <section className="paper-card editor-card">
+            <div className="section-title">
+              <div>
+                <span className="kicker">HUMAN REVIEW</span>
+                <h2>文字校對</h2>
+              </div>
+              {ocrConfidence > 0 && (
+                <Badge variant="outline" className="chip chip-category">信心度 {ocrConfidence}%</Badge>
+              )}
+            </div>
+            <Textarea
+              value={ocrText}
+              onChange={(event) => setOcrText(event.target.value)}
+              placeholder="辨識結果會顯示在這裡。請核對代碼、金額、報酬率與日期。"
+            />
+            <div className="editor-footer">
+              <small>儲存時會一併記錄解析欄位與原始圖片。</small>
+              <Button onClick={saveOcr} disabled={!ocrText.trim() || ocrBusy}>
+                {ocrBusy ? <LoaderCircle className="spin" aria-hidden="true" /> : <Database aria-hidden="true" />}
+                校對完成並入庫
+              </Button>
+            </div>
+          </section>
+        </TabsContent>
+      </Tabs>
+
+      <footer className="site-footer">
+        <span>連薪總署</span>
+        <p>本工具僅整理使用者提供的紀錄，不構成投資建議；金額仍以金融機構正式對帳單為準。</p>
+      </footer>
+    </main>
+  );
 }
-function EmptyState(){return <div className="empty"><Database/><b>尚無資料</b><span>先載入 CSV，即可查看整體成本、市值與損益。</span></div>;}
+
+function EmptyState(){
+  return (
+    <div className="empty">
+      <Database aria-hidden="true" />
+      <b>尚無資料</b>
+      <span>先載入 CSV，即可查看整體成本、市值與損益。</span>
+    </div>
+  );
+}
