@@ -1,23 +1,17 @@
 // RC2：短期行情快取讀取（R2 `market/shortterm/<scope>/`）。
 // 只讀；保留期只比較寫入端算好的 `expires_at`，不重算、不以 fetched_at 回推。
 // 缺 `expires_at`、格式不合法或無法解析的物件一律視為缺口：保護、不服務。
-import type { SnapshotBucket } from "./market-readonly";
+import { isValidRow, type SnapshotBucket } from "./market-readonly";
 
 export const SHORTTERM_PREFIX = "market/shortterm/";
 export const SHORTTERM_SCOPES = ["market_quotes", "institutional_cash_flows", "institutional_futures"] as const;
 export type ShortTermScope = (typeof SHORTTERM_SCOPES)[number];
-
-type ListPage = { objects?: { key?: string }[]; truncated?: boolean; cursor?: string };
-type ListableBucket = SnapshotBucket & {
-  list?: (options: { prefix: string; cursor?: string; limit?: number }) => Promise<ListPage>;
-};
 
 export type ShortTermRead =
   | { status: "ok"; key: string; rows: Record<string, unknown>[]; expiresAt: string }
   | { status: "unavailable"; reason: string };
 
 const ISO_INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})$/;
-const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 /** 只掃最新幾個版本；更舊的版本由清理端處理，不在讀取路徑列舉整桶。 */
 const MAX_CANDIDATES = 5;
 
@@ -35,9 +29,6 @@ export function parseInstant(value: unknown): number | null {
   return Number.isFinite(ms) ? ms : null;
 }
 
-/** 短期快取列仍須是已驗證觀測，否則不得進到服務層（不混入未驗證資料）。 */
-const isVerifiedRow = (row: Record<string, unknown>): boolean =>
-  row.verification_status === "verified" && isText(row.source) && typeof row.trade_date === "string" && ISO_DATE.test(row.trade_date);
 
 /**
  * 取某 scope 最新的可用短期快取。
@@ -48,7 +39,7 @@ export async function readShortTermLatest(
   scope: ShortTermScope,
   now: Date,
 ): Promise<ShortTermRead> {
-  const listable = bucket as ListableBucket | undefined;
+  const listable = bucket;
   if (!listable || typeof listable.list !== "function") {
     return { status: "unavailable", reason: "快照來源不支援短期快取列舉" };
   }
@@ -56,12 +47,19 @@ export async function readShortTermLatest(
   const prefix = `${SHORTTERM_PREFIX}${scope}/`;
   let keys: string[];
   try {
-    const page = await listable.list({ prefix, limit: 1000 });
-    keys = (page.objects ?? [])
-      .map((object) => object?.key)
-      .filter((key): key is string => isText(key) && key.startsWith(prefix))
-      .sort()
-      .reverse();
+    keys = [];
+    let cursor: string | undefined;
+    const seen = new Set<string>();
+    do {
+      const page = await listable.list({ prefix, limit: 1000, cursor });
+      const pageKeys = (page.objects ?? []).map(item => item.key)
+        .filter((key): key is string => isText(key) && key.startsWith(prefix));
+      keys = [...new Set([...keys, ...pageKeys])].sort().reverse().slice(0, MAX_CANDIDATES);
+      if (!page.truncated) break;
+      if (!page.cursor || seen.has(page.cursor)) throw new Error("Invalid listing cursor");
+      cursor = page.cursor;
+      seen.add(cursor);
+    } while (cursor);
   } catch {
     return { status: "unavailable", reason: "列舉短期快取失敗" };
   }
@@ -93,7 +91,7 @@ export async function readShortTermLatest(
       expired += 1;
       continue;
     }
-    const rows = Array.isArray(payload.rows) ? payload.rows.filter(isObject).filter(isVerifiedRow) : [];
+    const rows = Array.isArray(payload.rows) ? payload.rows.filter(row => isValidRow(scope, row)) : [];
     if (rows.length === 0) {
       gap += 1;
       continue;

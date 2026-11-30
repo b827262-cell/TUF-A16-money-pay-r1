@@ -27,8 +27,10 @@ const DATASET_BY_KEY: Readonly<Record<SnapshotKey, SnapshotDataset>> = {
   "v23/quarterly_earnings.json": "quarterly_earnings",
 };
 
-/** 只暴露 R2 的 get；worker 傳入的視圖沒有寫入能力。 */
-export type SnapshotBucket = { get(key: string): Promise<{ text(): Promise<string> } | null> };
+/** 只暴露 R2 的唯讀方法；worker 傳入的視圖沒有寫入能力。 */
+export type SnapshotBucket = {
+  list?(options: { prefix: string; cursor?: string; limit?: number }): Promise<{ objects?: { key?: string }[]; truncated?: boolean; cursor?: string }>;
+  get(key: string): Promise<{ text(): Promise<string> } | null> };
 
 export type SnapshotRow = {
   dataset: SnapshotDataset;
@@ -83,7 +85,7 @@ function hasCommonFields(dataset: SnapshotDataset, row: Record<string, unknown>)
   );
 }
 
-function isValidRow(dataset: SnapshotDataset, raw: unknown): raw is SnapshotRow {
+export function isValidRow(dataset: SnapshotDataset, raw: unknown): raw is SnapshotRow {
   if (!isObject(raw) || !hasCommonFields(dataset, raw)) return false;
   if (dataset === "market_quotes") {
     return (

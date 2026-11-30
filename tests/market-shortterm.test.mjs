@@ -237,3 +237,17 @@ test("已驗證日曆缺該市場時，該市場回 unknown 而非誤用預設�
   const overview = await buildMarketOverview("2026-11-27", bucket, new Date("2026-11-30T08:00:00.000Z"), onlyUs);
   assert.equal(overview.indices.freshness, "unknown");
 });
+
+test("later listing pages win and invalid cache rows are excluded", async () => {
+  const older = KEY.replace("10:00", "09:00");
+  const bucket = bucketOf({ shortterm: {
+    [older]: shortTermPayload([quoteRow({ price: 90 })]),
+    [KEY]: shortTermPayload([quoteRow({ price: -999 }), quoteRow({ price: 110 })]),
+  } });
+  bucket.list = async ({ cursor }) => cursor
+    ? { objects: [{ key: KEY }] }
+    : { objects: [{ key: older }], truncated: true, cursor: "next" };
+  const result = await S.readShortTermLatest(bucket, "market_quotes", new Date("2026-11-27T12:00:00Z"));
+  assert.equal(result.status, "ok");
+  assert.deepEqual(result.rows.map(row => row.price), [110]);
+});
